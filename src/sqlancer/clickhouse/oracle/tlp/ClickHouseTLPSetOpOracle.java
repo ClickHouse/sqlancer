@@ -103,11 +103,19 @@ public class ClickHouseTLPSetOpOracle extends ClickHouseTLPBase {
             throw new IgnoreMeException();
         }
 
-        Set<String> baselineSet = new HashSet<>(baselineRows);
-        Set<String> branchSet = new HashSet<>(branchRows);
+        Set<String> baselineSet = toSetIgnoringZeroSign(baselineRows);
+        Set<String> branchSet = toSetIgnoringZeroSign(branchRows);
         if (!baselineSet.equals(branchSet)) {
             throw new AssertionError(formatFailure("UNION_DISTINCT", baseline, branchUnion, baselineRows, branchRows));
         }
+    }
+
+    private static Set<String> toSetIgnoringZeroSign(List<String> rows) {
+        Set<String> set = new HashSet<>();
+        for (String r : rows) {
+            set.add(ComparatorHelper.canonicalizeResultValue(r));
+        }
+        return set;
     }
 
     private static boolean containsNanOrInfinity(List<String> rows) {
@@ -139,8 +147,8 @@ public class ClickHouseTLPSetOpOracle extends ClickHouseTLPBase {
             if (containsNanOrInfinity(branchRows) || containsNanOrInfinity(intersectRows)) {
                 throw new IgnoreMeException();
             }
-            Set<String> intersectSet = new HashSet<>(intersectRows);
-            Set<String> branchSet = new HashSet<>(branchRows);
+            Set<String> intersectSet = toSetIgnoringZeroSign(intersectRows);
+            Set<String> branchSet = toSetIgnoringZeroSign(branchRows);
             if (!intersectSet.equals(branchSet)) {
                 throw new AssertionError(
                         "INTERSECT subset violated: branch=" + branchName + " INTERSECT T produced " + intersectRows
