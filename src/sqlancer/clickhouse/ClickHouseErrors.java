@@ -206,6 +206,7 @@ public final class ClickHouseErrors {
                 "Projection is fully supported", "projection", "Cannot add projection",
 
                 "Cannot add index", "index with name", "NO_SUCH_DATA_PART", "already exists",
+                "Cannot apply ALTER because it breaks skip index",
 
                 "Cannot drop statistics", "Statistics of type", "CANNOT_CONVERT_TYPE",
                 "is not supported: In scope _CAST", "Conversion from", "There is no column", "Cannot convert type",

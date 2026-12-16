@@ -39,6 +39,7 @@ public class ClickHouseTableGenerator {
     private int columnId;
     private final List<String> columnNames = new ArrayList<>();
     private final List<ClickHouseSchema.ClickHouseColumn> columns = new ArrayList<>();
+    private final List<ClickHouseSchema.ClickHouseColumn> storedColumns = new ArrayList<>();
     private final ClickHouseProvider.ClickHouseGlobalState globalState;
 
     public ClickHouseTableGenerator(String tableName, ClickHouseProvider.ClickHouseGlobalState globalState) {
@@ -74,7 +75,6 @@ public class ClickHouseTableGenerator {
                     globalState));
         }
 
-        List<ClickHouseSchema.ClickHouseColumn> storedColumns = new ArrayList<>();
         for (int i = 0; i < nrColumns; i++) {
             if (i != 0) {
                 sb.append(", ");
@@ -96,10 +96,10 @@ public class ClickHouseTableGenerator {
             }
         }
 
-        if (Randomly.getBooleanWithSmallProbability()) {
-            int idxCount = 1 + (int) Randomly.getNotCachedInteger(0, Math.min(2, columns.size()));
+        if (!storedColumns.isEmpty() && Randomly.getBooleanWithSmallProbability()) {
+            int idxCount = 1 + (int) Randomly.getNotCachedInteger(0, Math.min(2, storedColumns.size()));
             for (int i = 0; i < idxCount; i++) {
-                String skipIndex = renderSkipIndex(i, columns.get(i % columns.size()));
+                String skipIndex = renderSkipIndex(i, storedColumns.get(i % storedColumns.size()));
                 if (skipIndex != null) {
                     sb.append(", ");
                     sb.append(skipIndex);
@@ -107,8 +107,8 @@ public class ClickHouseTableGenerator {
             }
         }
 
-        if (columns.size() >= 2 && Randomly.getBooleanWithSmallProbability()) {
-            String projection = renderProjection(0, columns);
+        if (storedColumns.size() >= 2 && Randomly.getBooleanWithSmallProbability()) {
+            String projection = renderProjection(0, storedColumns);
             if (projection != null) {
                 sb.append(", ");
                 sb.append(projection);
@@ -121,13 +121,13 @@ public class ClickHouseTableGenerator {
         sb.append(") ");
         if (isMergeTreeFamily(engine)) {
             Supplier<ClickHouseExpression> exprFactory = () -> gen.generateExpressionWithColumns(
-                    columns.stream().map(c -> c.asColumnReference(null)).collect(Collectors.toList()), 3);
+                    storedColumns.stream().map(c -> c.asColumnReference(null)).collect(Collectors.toList()), 3);
 
             boolean engineRequiresNonEmptyOrderBy = isDedupeEngine(engine);
 
             java.util.function.Predicate<ClickHouseSchema.ClickHouseColumn> fallbackKeyFilter = engineRequiresNonEmptyOrderBy
                     ? ClickHouseTableGenerator::isDedupeKeyColumn : ClickHouseTableGenerator::isBareKeyColumn;
-            String fallbackKeyColumn = columns.stream().filter(fallbackKeyFilter)
+            String fallbackKeyColumn = storedColumns.stream().filter(fallbackKeyFilter)
                     .map(ClickHouseSchema.ClickHouseColumn::getName).findFirst().orElse(columns.get(0).getName());
             String fallbackOrderBy = engineRequiresNonEmptyOrderBy ? " ORDER BY " + fallbackKeyColumn + " "
                     : " ORDER BY tuple() ";
@@ -137,7 +137,8 @@ public class ClickHouseTableGenerator {
             boolean orderByHandled = false;
 
             if (!isDedupeEngine(engine) && Randomly.getBooleanWithSmallProbability()) {
-                java.util.List<String> bareCols = columns.stream().filter(ClickHouseTableGenerator::isBareKeyColumn)
+                java.util.List<String> bareCols = storedColumns.stream()
+                        .filter(ClickHouseTableGenerator::isBareKeyColumn)
                         .map(ClickHouseSchema.ClickHouseColumn::getName).collect(Collectors.toList());
                 if (bareCols.size() >= 2) {
                     java.util.List<String> obCols = pickDistinct(bareCols,
@@ -703,7 +704,7 @@ public class ClickHouseTableGenerator {
         if (!engineRequiresNonEmptyOrderBy) {
             return null;
         }
-        return bareIntegerColumnName(columns.get(0).asColumnReference(null));
+        return bareIntegerColumnName(storedColumns.get(0).asColumnReference(null));
     }
 
     private static boolean hasColumnReference(ClickHouseExpression expr) {
@@ -742,9 +743,9 @@ public class ClickHouseTableGenerator {
     }
 
     private ClickHouseExpression buildSuspiciousKey(boolean forPartitionBy) {
-        List<ClickHouseSchema.ClickHouseColumn> intCols = columns.stream()
+        List<ClickHouseSchema.ClickHouseColumn> intCols = storedColumns.stream()
                 .filter(ClickHouseTableGenerator::isIntegerColumn).collect(Collectors.toList());
-        List<ClickHouseSchema.ClickHouseColumn> dateCols = columns.stream()
+        List<ClickHouseSchema.ClickHouseColumn> dateCols = storedColumns.stream()
                 .filter(ClickHouseTableGenerator::isDateColumn).collect(Collectors.toList());
 
         List<Supplier<ClickHouseExpression>> shapes = new ArrayList<>();
