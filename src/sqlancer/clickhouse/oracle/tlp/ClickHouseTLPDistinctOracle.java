@@ -41,7 +41,7 @@ public class ClickHouseTLPDistinctOracle extends ClickHouseTLPBase {
         }
 
         ComparatorHelper.assumeResultSetsAreEqual(resultSet, secondResultSet, originalQueryString, combinedString,
-                state);
+                state, ComparatorHelper::canonicalizeResultValue);
     }
 
 }
