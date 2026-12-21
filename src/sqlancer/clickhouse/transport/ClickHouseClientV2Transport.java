@@ -66,9 +66,24 @@ public final class ClickHouseClientV2Transport implements ClickHouseTransport {
 
     @Override
     public ResultData executeQuery(String sql) throws SQLException {
+        return executeQuery(sql, ClickHouseRowBinaryParser::parse);
+    }
+
+    @Override
+    public ClickHouseTypedResult executeTypedQuery(String sql) throws SQLException {
+        return executeQuery(sql, in -> ClickHouseTypedResult.parse(sql, in));
+    }
+
+    private interface Parser<T> {
+        T parse(InputStream input) throws IOException;
+    }
+
+    private <T> T executeQuery(String sql, Parser<T> parser) throws SQLException {
         String body = trimTrailingSemicolon(sql) + " FORMAT " + ClickHouseRowBinaryParser.FORMAT;
         try (QueryResponse response = runQuery(body); InputStream in = response.getInputStream()) {
-            return ClickHouseRowBinaryParser.parse(in);
+            return parser.parse(in);
+        } catch (ClickHouseTypedResult.IncompleteComparison e) {
+            throw e;
         } catch (IOException e) {
             throw new SQLException("Transport I/O error: " + e.getMessage(), e);
         } catch (Exception e) {

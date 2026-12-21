@@ -3,7 +3,6 @@ package sqlancer.clickhouse.oracle.keycond;
 import java.sql.SQLException;
 import java.util.List;
 
-import sqlancer.ComparatorHelper;
 import sqlancer.IgnoreMeException;
 import sqlancer.Randomly;
 import sqlancer.clickhouse.ClickHouseErrors;
@@ -16,6 +15,8 @@ import sqlancer.clickhouse.ast.ClickHouseExpression;
 import sqlancer.clickhouse.ast.ClickHouseSelect;
 import sqlancer.clickhouse.ast.ClickHouseTableReference;
 import sqlancer.clickhouse.gen.ClickHouseExpressionGenerator;
+import sqlancer.clickhouse.transport.ClickHouseTypedResult;
+import sqlancer.clickhouse.transport.ClickHouseTypedResult.Relation;
 import sqlancer.common.oracle.TestOracle;
 import sqlancer.common.query.ExpectedErrors;
 
@@ -51,7 +52,7 @@ public class ClickHouseKeyConditionOracle implements TestOracle<ClickHouseGlobal
         ClickHouseSelect select = new ClickHouseSelect();
         select.setFromClause(tableRef);
 
-        select.setFetchColumns(List.of(columns.get(0)));
+        select.setFetchColumns(List.copyOf(columns));
         select.setWhereClause(predicate);
 
         String baseline = ClickHouseToStringVisitor.asString(select);
@@ -60,9 +61,7 @@ public class ClickHouseKeyConditionOracle implements TestOracle<ClickHouseGlobal
         String noPrune = noPruneBody + " SETTINGS use_skip_indexes = 0, force_primary_key = 0,"
                 + " use_query_condition_cache = 0";
 
-        List<String> baseRows = read(baseline);
-        List<String> noPruneRows = read(noPrune);
-        ComparatorHelper.assumeResultSetsAreEqual(baseRows, noPruneRows, baseline, List.of(noPrune), state);
+        read(baseline).assertMatches(read(noPrune), Relation.BAG);
 
         if (state.getClickHouseOptions().indexHintEmission && Randomly.getBoolean()) {
             checkIndexHintIsResultNeutral(select, gen, columns);
@@ -90,48 +89,15 @@ public class ClickHouseKeyConditionOracle implements TestOracle<ClickHouseGlobal
         String bothFilters = ClickHouseToStringVisitor.asString(select) + pinned;
         select.setWhereClause(retained);
 
-        List<String> outerRows = read(outerOnly);
-        List<String> hintedRows = read(hinted);
-        List<String> bothRows = read(bothFilters);
-
-        if (!isSubMultiset(bothRows, hintedRows)) {
-            throw new AssertionError(String.format(
-                    "indexHint dropped a matching row: indexHint(P) does not filter, it only restricts the granules "
-                            + "the read touches, so every row selected by 'P AND Q' must also be selected by "
-                            + "'indexHint(P) AND Q'. A missing row means index analysis pruned a granule that holds a "
-                            + "row satisfying P.%n  P AND Q (%d rows):          %s%n  indexHint(P) AND Q (%d rows): %s",
-                    bothRows.size(), bothFilters, hintedRows.size(), hinted));
-        }
-        if (!isSubMultiset(hintedRows, outerRows)) {
-            throw new AssertionError(String.format(
-                    "indexHint added a row: it can only remove whole granules from the read, so "
-                            + "'indexHint(P) AND Q' must be a sub-multiset of 'Q'.%n"
-                            + "  indexHint(P) AND Q (%d rows): %s%n  Q (%d rows):                  %s",
-                    hintedRows.size(), hinted, outerRows.size(), outerOnly));
-        }
+        ClickHouseTypedResult outerRows = read(outerOnly);
+        ClickHouseTypedResult hintedRows = read(hinted);
+        ClickHouseTypedResult bothRows = read(bothFilters);
+        bothRows.assertMatches(hintedRows, Relation.SUBBAG);
+        hintedRows.assertMatches(outerRows, Relation.SUBBAG);
     }
 
-    private List<String> read(String query) throws SQLException {
-        if (state.getOptions().logEachSelect()) {
-            state.getState().logStatement(query);
-        }
-        return ComparatorHelper.getResultSetFirstColumnAsString(query, errors, state);
-    }
-
-    private static boolean isSubMultiset(List<String> sub, List<String> sup) {
-        java.util.Map<String, Long> counts = new java.util.HashMap<>();
-        for (String v : sup) {
-            counts.merge(v == null ? "\\N" : v, 1L, Long::sum);
-        }
-        for (String v : sub) {
-            String key = v == null ? "\\N" : v;
-            long remaining = counts.getOrDefault(key, 0L) - 1;
-            if (remaining < 0) {
-                return false;
-            }
-            counts.put(key, remaining);
-        }
-        return true;
+    private ClickHouseTypedResult read(String query) throws SQLException {
+        return ClickHouseTypedResult.read(query, errors, state);
     }
 
     static final class MaterializedColumnVisitor extends ClickHouseToStringVisitor {

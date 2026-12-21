@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 
 import com.sun.net.httpserver.HttpServer;
@@ -30,6 +31,9 @@ import sqlancer.clickhouse.ClickHouseSchema.ClickHouseColumn;
 import sqlancer.clickhouse.ClickHouseSchema.ClickHouseLancerDataType;
 import sqlancer.clickhouse.ClickHouseSchema.ClickHouseTable;
 import sqlancer.clickhouse.oracle.keycond.ClickHouseKeyConditionOracle;
+import sqlancer.clickhouse.oracle.readorder.ClickHouseReadInOrderToggleOracle;
+import sqlancer.clickhouse.transport.ClickHouseTypedResult.IncompleteComparison;
+import sqlancer.common.oracle.TestOracle;
 
 class ClickHouseTypedProviderTest {
 
@@ -79,12 +83,56 @@ class ClickHouseTypedProviderTest {
                         new Result(List.of("UInt8", "String"), "010142"), false));
     }
 
-    @TestFactory
-    Stream<DynamicTest> keyConditionThroughClientV2() {
-        return fixtures().map(f -> DynamicTest.dynamicTest(f.name(), () -> check(f)));
+    static Stream<Fixture> edgeCases() {
+        return Stream.of(new Fixture("empty results", "UInt8", "", "", true),
+                new Fixture("empty vs nonempty", "UInt8", "", "01", false),
+                new Fixture("empty string vs NULL", "Nullable(String)", "0000", "01", false),
+                new Fixture("nullable reordered", "Nullable(String)", "01000000025c4e", "00025c4e010000", true),
+                new Fixture("adjacent decimals", "Decimal(18, 8)", "155939655279c317", "165939655279c317", false),
+                new Fixture("time zone", new Result(List.of("DateTime64(9, 'UTC')"), "155939655279c317"),
+                        new Result(List.of("DateTime64(9, 'Europe/Paris')"), "155939655279c317"), false),
+                new Fixture("signed zero", "Float64", "0000000000000000", "0000000000000080", false),
+                new Fixture("infinities", "Float64", "000000000000f07f", "000000000000f0ff", false),
+                new Fixture("same NaN", "Float32", "0100c07f", "0100c07f", true),
+                new Fixture("NaN payload", "Float32", "0100c07f", "0200c07f", false),
+                new Fixture("one ULP", "Float32", "0000803f", "0100803f", false),
+                new Fixture("unsigned overflow", "UInt64", "ffffffffffffffff", "feffffffffffffff", false),
+                new Fixture("fixed string", "FixedString(3)", "410000", "410020", false),
+                new Fixture("tuple boundary", "Tuple(String, String)", "0161026263", "0261620163", false),
+                new Fixture("nested NULL", "Array(Nullable(String))", "02010000", "02000001", false),
+                new Fixture("nested reordering", "Array(UInt8)", "020102", "020201", false),
+                new Fixture("duplicate map keys", "Map(String, UInt8)", "02016101016102", "02016103016102", false));
     }
 
-    private static void check(Fixture fixture) throws Exception {
+    private enum Check {
+        BAG, ORDERED, INCOMPLETE
+    }
+
+    @TestFactory
+    Stream<DynamicTest> keyConditionThroughClientV2() {
+        return fixtures().map(f -> DynamicTest.dynamicTest(f.name(), () -> check(f, Check.BAG)));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> keyConditionEdgeCases() {
+        return edgeCases().map(f -> DynamicTest.dynamicTest(f.name(), () -> check(f, Check.BAG)));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> incompleteProviderResults() {
+        Result valid = new Result(List.of("UInt8"), "01");
+        return Stream.of(new Result(List.of(""), ""), new Result(List.of("Dynamic"), ""),
+                new Result(List.of("UInt64"), "ff")).map(invalid -> DynamicTest.dynamicTest(invalid.toString(),
+                        () -> check(new Fixture("incomplete", valid, invalid, false), Check.INCOMPLETE)));
+    }
+
+    @Test
+    void orderedReadThroughClientV2() throws Exception {
+        check(new Fixture("permutation under total order", "UInt8", "0102", "0201", false), Check.ORDERED);
+    }
+
+    private static void check(Fixture fixture, Check check) throws Exception {
+        boolean ordered = check == Check.ORDERED;
         var requests = new ConcurrentLinkedQueue<String>();
         var replies = new ConcurrentLinkedQueue<>(List.of(fixture.left.binary(), fixture.right.binary()));
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -100,16 +148,26 @@ class ClickHouseTypedProviderTest {
         try (var transport = new ClickHouseClientV2Transport("127.0.0.1", server.getAddress().getPort(), "default",
                 "", "default", Map.of(), 2000, 2000)) {
             var state = state(transport, fixture.left.types);
-            var oracle = new ClickHouseKeyConditionOracle(state);
-            if (fixture.equal) {
+            if (ordered) {
+                state.setRandomly(new Randomly(40L));
+            }
+            TestOracle<ClickHouseGlobalState> oracle = ordered ? new ClickHouseReadInOrderToggleOracle(state)
+                    : new ClickHouseKeyConditionOracle(state);
+            if (check == Check.INCOMPLETE) {
+                assertThrows(IncompleteComparison.class, oracle::check);
+            } else if (fixture.equal) {
                 oracle.check();
             } else {
                 AssertionError difference = assertThrows(AssertionError.class, oracle::check);
-                assertTrue(difference.getMessage().contains("mismatch"), difference::getMessage);
+                assertTrue(difference.getMessage().contains(ordered ? "ORDERED mismatch" : "BAG mismatch"),
+                        difference::getMessage);
             }
             assertEquals(2, requests.size());
             for (String request : requests) {
                 assertTrue(request.contains("FORMAT RowBinaryWithNamesAndTypes"), request);
+                if (ordered) {
+                    assertTrue(request.contains("ORDER BY") && !request.contains("toString"), request);
+                }
                 String projection = request.substring(0, request.indexOf(" FROM "));
                 for (int i = 0; i < fixture.left.types.size(); i++) {
                     assertTrue(projection.contains("c" + i), request);
