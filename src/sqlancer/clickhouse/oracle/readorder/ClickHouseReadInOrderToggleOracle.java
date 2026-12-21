@@ -6,7 +6,6 @@ import java.util.stream.Collectors;
 
 import com.clickhouse.data.ClickHouseDataType;
 
-import sqlancer.ComparatorHelper;
 import sqlancer.IgnoreMeException;
 import sqlancer.Randomly;
 import sqlancer.clickhouse.ClickHouseErrors;
@@ -14,6 +13,8 @@ import sqlancer.clickhouse.ClickHouseProvider.ClickHouseGlobalState;
 import sqlancer.clickhouse.ClickHouseSchema;
 import sqlancer.clickhouse.ClickHouseSchema.ClickHouseColumn;
 import sqlancer.clickhouse.ClickHouseSchema.ClickHouseTable;
+import sqlancer.clickhouse.transport.ClickHouseTypedResult;
+import sqlancer.clickhouse.transport.ClickHouseTypedResult.Relation;
 import sqlancer.common.oracle.TestOracle;
 import sqlancer.common.query.ExpectedErrors;
 
@@ -60,8 +61,7 @@ public class ClickHouseReadInOrderToggleOracle implements TestOracle<ClickHouseG
             throw new IgnoreMeException();
         }
 
-        String projection = "toString(tuple("
-                + orderableCols.stream().map(c -> ref(c.getName())).collect(Collectors.joining(", ")) + "))";
+        String projection = orderableCols.stream().map(c -> ref(c.getName())).collect(Collectors.joining(", "));
         boolean mixedDirections = Randomly.getBoolean();
         String orderBy = orderableCols.stream()
                 .map(c -> ref(c.getName()) + (mixedDirections && Randomly.getBoolean() ? " DESC" : " ASC"))
@@ -72,15 +72,7 @@ public class ClickHouseReadInOrderToggleOracle implements TestOracle<ClickHouseG
         String on = base + ARM_ON;
         String off = base + ARM_OFF;
 
-        List<String> onRows = read(on);
-        List<String> offRows = read(off);
-
-        if (!onRows.equals(offRows)) {
-            throw new AssertionError(String.format(
-                    "read-in-order ORDER mismatch (positional): %d rows in-order-on vs %d rows in-order-off.%n"
-                            + "on:  %s%noff: %s%non rows:  %s%noff rows: %s",
-                    onRows.size(), offRows.size(), on, off, onRows, offRows));
-        }
+        read(on).assertMatches(read(off), Relation.ORDERED);
     }
 
     private void checkGroupByArm(ClickHouseTable table) throws SQLException {
@@ -104,9 +96,10 @@ public class ClickHouseReadInOrderToggleOracle implements TestOracle<ClickHouseG
                 : ref(intCols.get((int) Randomly.getNotCachedInteger(0, intCols.size())).getName());
 
         String keyRefs = groupKeys.stream().map(c -> ref(c.getName())).collect(Collectors.joining(", "));
-        String projection = "toString(tuple(" + keyRefs + ", count(), sum(" + sumArg + ")))";
+        String projection = keyRefs + ", count(), sum(" + sumArg + ")";
         String base = "SELECT " + projection + " FROM " + table.getName() + " GROUP BY " + keyRefs;
-        if (Randomly.getBoolean()) {
+        boolean ordered = Randomly.getBoolean();
+        if (ordered) {
             base += " ORDER BY "
                     + groupKeys.stream().map(c -> ref(c.getName()) + (Randomly.getBoolean() ? " DESC" : " ASC"))
                             .collect(Collectors.joining(", "));
@@ -114,17 +107,11 @@ public class ClickHouseReadInOrderToggleOracle implements TestOracle<ClickHouseG
         String on = base + ARM_ON;
         String off = base + ARM_OFF;
 
-        List<String> onRows = read(on);
-        List<String> offRows = read(off);
-        ComparatorHelper.assumeResultSetsAreEqual(onRows, offRows, on, List.of(off), state,
-                ComparatorHelper.ComparisonMode.MULTISET);
+        read(on).assertMatches(read(off), ordered ? Relation.ORDERED : Relation.BAG);
     }
 
-    private List<String> read(String query) throws SQLException {
-        if (state.getOptions().logEachSelect()) {
-            state.getState().logStatement(query);
-        }
-        return ComparatorHelper.getResultSetFirstColumnAsString(query, errors, state);
+    private ClickHouseTypedResult read(String query) throws SQLException {
+        return ClickHouseTypedResult.read(query, errors, state);
     }
 
     static boolean isEligibleTable(ClickHouseTable table) {

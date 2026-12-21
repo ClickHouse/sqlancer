@@ -10,6 +10,8 @@ public interface ClickHouseTransport extends Closeable {
 
     ResultData executeQuery(String sql) throws SQLException;
 
+    ClickHouseTypedResult executeTypedQuery(String sql) throws SQLException;
+
     String getServerVersion() throws SQLException;
 
     @Override
