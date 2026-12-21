@@ -56,7 +56,8 @@ class ClickHouseTypedResultTest {
         left.assertMatches(right, Relation.BAG);
         left.assertMatches(left, Relation.ORDERED);
         var difference = assertThrows(AssertionError.class, () -> left.assertMatches(right, Relation.ORDERED));
-        assertTrue(difference.getMessage().contains("row 1: [UInt8:0x01, String:0x0161] vs [UInt8:0x01, String:0x0162]"));
+        assertTrue(
+                difference.getMessage().contains("row 1: [UInt8:0x01, String:0x0161] vs [UInt8:0x01, String:0x0162]"));
         var shorter = parse(new Result(List.of("UInt8", "String"), "010161"));
         assertThrows(AssertionError.class, () -> left.assertMatches(shorter, Relation.ORDERED));
     }

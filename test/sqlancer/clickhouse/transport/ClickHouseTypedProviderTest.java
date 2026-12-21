@@ -75,8 +75,8 @@ class ClickHouseTypedProviderTest {
                 new Fixture("SQL NULL vs literal", "Nullable(String)", "01", "00025c4e", false),
                 new Fixture("decimal scale", new Result(List.of("Decimal(9, 2)"), "64000000"),
                         new Result(List.of("Decimal(9, 3)"), "e8030000"), false),
-                new Fixture("empty result schema", new Result(List.of("UInt8"), ""),
-                        new Result(List.of("Int8"), ""), false),
+                new Fixture("empty result schema", new Result(List.of("UInt8"), ""), new Result(List.of("Int8"), ""),
+                        false),
                 new Fixture("missing column", new Result(List.of("UInt8", "String"), "010141"),
                         new Result(List.of("UInt8"), "01"), false),
                 new Fixture("second column", new Result(List.of("UInt8", "String"), "010141"),
@@ -125,8 +125,10 @@ class ClickHouseTypedProviderTest {
     @TestFactory
     Stream<DynamicTest> incompleteProviderResults() {
         Result valid = new Result(List.of("UInt8"), "01");
-        return Stream.of(new Result(List.of(""), ""), new Result(List.of("Dynamic"), ""),
-                new Result(List.of("UInt64"), "ff")).map(invalid -> DynamicTest.dynamicTest(invalid.toString(),
+        return Stream
+                .of(new Result(List.of(""), ""), new Result(List.of("Dynamic"), ""),
+                        new Result(List.of("UInt64"), "ff"))
+                .map(invalid -> DynamicTest.dynamicTest(invalid.toString(),
                         () -> check(new Fixture("incomplete", valid, invalid, false), Check.INCOMPLETE)));
     }
 
@@ -149,8 +151,8 @@ class ClickHouseTypedProviderTest {
             }
         });
         server.start();
-        try (var transport = new ClickHouseClientV2Transport("127.0.0.1", server.getAddress().getPort(), "default",
-                "", "default", Map.of(), 2000, 2000)) {
+        try (var transport = new ClickHouseClientV2Transport("127.0.0.1", server.getAddress().getPort(), "default", "",
+                "default", Map.of(), 2000, 2000)) {
             var state = state(transport, fixture.left.types);
             if (ordered) {
                 state.setRandomly(new Randomly(40L));
@@ -185,8 +187,8 @@ class ClickHouseTypedProviderTest {
     private static ClickHouseGlobalState state(ClickHouseTransport transport, List<String> types) {
         List<ClickHouseColumn> columns = new ArrayList<>();
         for (String type : types) {
-            columns.add(new ClickHouseColumn("c" + columns.size(), new ClickHouseLancerDataType(type), false, false,
-                    null));
+            columns.add(
+                    new ClickHouseColumn("c" + columns.size(), new ClickHouseLancerDataType(type), false, false, null));
         }
         ClickHouseTable table = new ClickHouseTable("t", columns, List.of(), false, "MergeTree");
         columns.forEach(column -> column.setTable(table));

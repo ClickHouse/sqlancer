@@ -49,8 +49,8 @@ public final class ClickHouseTypedResult {
             List<String> values = new ArrayList<>();
             for (int i = 0; i < cells.size(); i++) {
                 ByteBuffer cell = cells.get(i);
-                values.add(types.get(i) + ":0x"
-                        + HexFormat.of().formatHex(cell.array(), cell.position(), cell.limit()));
+                values.add(
+                        types.get(i) + ":0x" + HexFormat.of().formatHex(cell.array(), cell.position(), cell.limit()));
             }
             return values.toString();
         }
@@ -124,9 +124,7 @@ public final class ClickHouseTypedResult {
                 throw new IncompleteComparison("missing type");
             }
             switch (column.getDataType()) {
-            case Bool, UInt8, UInt16, UInt32, UInt64, UInt128, UInt256, Int8, Int16, Int32, Int64, Int128, Int256,
-                    Float32, Float64, Decimal, Decimal32, Decimal64, Decimal128, Decimal256, String, FixedString, Date,
-                    Date32, DateTime, DateTime32, DateTime64, Time, Time64, Enum8, Enum16, IPv4, IPv6, UUID:
+            case Bool, UInt8, UInt16, UInt32, UInt64, UInt128, UInt256, Int8, Int16, Int32, Int64, Int128, Int256, Float32, Float64, Decimal, Decimal32, Decimal64, Decimal128, Decimal256, String, FixedString, Date, Date32, DateTime, DateTime32, DateTime64, Time, Time64, Enum8, Enum16, IPv4, IPv6, UUID:
                 return;
             case Tuple, Array, Map:
                 column.getNestedColumns().forEach(ExactReader::validate);
