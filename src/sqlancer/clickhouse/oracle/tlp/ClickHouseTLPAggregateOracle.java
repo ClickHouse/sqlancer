@@ -12,6 +12,7 @@ import sqlancer.clickhouse.ClickHouseProvider;
 import sqlancer.clickhouse.ClickHouseVisitor;
 import sqlancer.clickhouse.ast.ClickHouseAggregate;
 import sqlancer.clickhouse.ast.ClickHouseAliasOperation;
+import sqlancer.clickhouse.ast.ClickHouseRawText;
 
 public class ClickHouseTLPAggregateOracle extends ClickHouseTLPBase {
 
@@ -55,9 +56,31 @@ public class ClickHouseTLPAggregateOracle extends ClickHouseTLPBase {
                 .log("--" + originalQuery + "\n--" + metamorphicText + "\n-- " + firstResult + "\n-- " + secondResult
                         + "\n--first size " + firstResult.size() + "\n--second size " + secondResult.size());
 
+        if (windowFunction == ClickHouseAggregate.ClickHouseAggregateFunction.SUM && !firstResult.equals(secondResult)
+                && differsOnlyByRoundingError(aggregate, firstResult, secondResult)) {
+            return;
+        }
+
         ComparatorHelper.assumeResultSetsAreEqual(firstResult, secondResult, originalQuery,
                 Collections.singletonList(metamorphicText), state,
                 ComparatorHelper.ComparisonMode.ULP_TOLERANT_MULTISET);
+    }
+
+    private boolean differsOnlyByRoundingError(ClickHouseAggregate sum, List<String> result,
+            List<String> partitionedResult) throws SQLException {
+        if (result.size() != 1 || partitionedResult.size() != 1) {
+            return false;
+        }
+        String argument = ClickHouseVisitor.asString(sum.getExpr());
+        String difference = "abs(toFloat64OrNull('" + result.get(0) + "') - toFloat64OrNull('"
+                + partitionedResult.get(0) + "'))";
+        String roundingErrorBound = "count(" + argument + ") * pow(2, -52) * sum(abs(toFloat64(" + argument + ")))";
+        select.setWhereClause(null);
+        select.setFetchColumns(Arrays.asList(
+                new ClickHouseRawText("toTypeName(" + ClickHouseVisitor.asString(sum) + ") LIKE '%Float%' AND isFinite("
+                        + difference + ") AND " + difference + " <= " + roundingErrorBound)));
+        return ComparatorHelper.getResultSetFirstColumnAsString(ClickHouseVisitor.asString(select), errors, state)
+                .equals(List.of("1"));
     }
 
 }
